@@ -129,6 +129,17 @@ async def skip(bot, delivery_id) -> str:
     return "ok"
 
 
+async def more(bot, friend, n) -> int:
+    """Post up to n extra ready videos (newest first); prepare once if too few are ready."""
+    ready = db.ready_videos(friend["id"])
+    if len(ready) < n:
+        await prepare_friend(friend)
+        ready = db.ready_videos(friend["id"])
+    for v in ready[:n]:
+        await post_video(bot, friend, v)
+    return len(ready[:n])
+
+
 def mark_done(friend_id) -> str | None:
     """Mark today done. Returns the friend's name, or None if already done (or friend gone)."""
     friend, today = db.get_friend_by_id(friend_id), _today()

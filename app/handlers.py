@@ -178,8 +178,22 @@ async def link(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def runnow(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if context.args[:1] != ["discovery"]:
-        await update.message.reply_text("Usage: /runnow discovery")
+    job = context.args[:1]
+    if job == ["prepare"]:
+        await update.message.reply_text("Preparing…")
+        res = await delivery.prepare_all()
+        await update.message.reply_text(
+            "Preloaded: " + ", ".join(f"{n} +{c}" for n, c in res.items()) if res else "Nothing to prepare."
+        )
+        return
+    if job == ["delivery"]:
+        res = await delivery.deliver_all(context.bot)
+        await update.message.reply_text(
+            "Delivered: " + ", ".join(f"{n} {c}" for n, c in res.items()) if res else "Nothing to deliver."
+        )
+        return
+    if job != ["discovery"]:
+        await update.message.reply_text("Usage: /runnow discovery|prepare|delivery")
         return
     tags = sorted({t for f in db.list_friends() for t in f["tags"] if t})
     if not tags:
@@ -188,6 +202,27 @@ async def runnow(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text("Searching " + ", ".join("@" + t for t in tags) + " …")
     n = await discovery.discover(tags)
     await update.message.reply_text(f"Done: {n} new videos.")
+
+
+async def more(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    args = context.args
+    n = 1
+    if args and args[-1].isdigit():
+        n, args = int(args[-1]), args[:-1]
+    name = " ".join(args)
+    if not name or not 1 <= n <= 10:
+        await update.message.reply_text("Usage: /more <name> [1-10]")
+        return
+    friend = db.get_friend(name)
+    if not friend:
+        await update.message.reply_text(f"No friend named {name}.")
+        return
+    posted = await delivery.more(context.bot, friend, n)
+    if not posted:
+        await update.message.reply_text("No more videos right now.")
+        return
+    await update.message.reply_text(f"Sent {posted} more to {friend['name']}.")
+    context.application.create_task(delivery.prepare_friend(friend))
 
 
 async def skip_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -223,6 +258,7 @@ skip_cb_handler = CallbackQueryHandler(skip_cb, pattern=r"^skip:\d+$")
 done_cb_handler = CallbackQueryHandler(done_cb, pattern=r"^done:\d+$")
 friends_cmd = CommandHandler("friends", friends, filters=OWNER)
 runnow_cmd = CommandHandler("runnow", runnow, filters=OWNER)
+more_cmd = CommandHandler("more", more, filters=OWNER)
 link_cmd = CommandHandler("link", link, filters=OWNER)
 pause_cmd = CommandHandler("pause", pause, filters=OWNER)
 remove_cmd = CommandHandler("remove", remove, filters=OWNER)
