@@ -123,8 +123,13 @@ def set_paused(name, paused):
 def remove_friend(name):
     friend = get_friend(name)
     if friend:
+        # Also drop its rows: SQLite reuses the id, so a new friend would inherit them.
+        fid = friend["id"]
         with closing(_connect()) as conn, conn:
-            conn.execute("DELETE FROM friends WHERE id = ?", (friend["id"],))
+            conn.execute("DELETE FROM friends WHERE id = ?", (fid,))
+            conn.execute("DELETE FROM deliveries WHERE friend_id = ?", (fid,))
+            conn.execute("DELETE FROM days WHERE friend_id = ?", (fid,))
+            conn.execute("DELETE FROM settings WHERE key LIKE ?", (f"summary:{fid}:%",))
     return friend
 
 
@@ -189,12 +194,33 @@ def set_status(delivery_id, status):
         conn.execute("UPDATE deliveries SET status = ? WHERE id = ?", (status, delivery_id))
 
 
-def mark_delivered(delivery_id, tg_file_id, message_id):
+def mark_delivered(delivery_id, tg_file_id, message_id, date=None):
+    # date = post date, so "posted/sent today" can be counted; None keeps the prepare date.
     with closing(_connect()) as conn, conn:
         conn.execute(
-            "UPDATE deliveries SET status = 'delivered', tg_file_id = ?, message_id = ? WHERE id = ?",
-            (tg_file_id, message_id, delivery_id),
+            "UPDATE deliveries SET status = 'delivered', tg_file_id = ?, message_id = ?,"
+            " date = COALESCE(?, date) WHERE id = ?",
+            (tg_file_id, message_id, date, delivery_id),
         )
+
+
+def sent_count(friend_id, date):
+    with closing(_connect()) as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM deliveries WHERE friend_id = ? AND date = ? AND status = 'sent'",
+            (friend_id, date),
+        ).fetchone()[0]
+
+
+def get_setting(key):
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else None
+
+
+def set_setting(key, value):
+    with closing(_connect()) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, str(value)))
 
 
 def ensure_day(friend_id, date):

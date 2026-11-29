@@ -7,7 +7,7 @@ from pathlib import Path
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.error import TelegramError
 
-from app import config, db, downloader, matcher
+from app import config, db, discovery, downloader, matcher
 
 log = logging.getLogger("delivery")
 _locks = defaultdict(asyncio.Lock)  # per friend: concurrent prepares would add duplicate ready rows
@@ -27,6 +27,10 @@ def _drop_file(v):
         _file(v["tiktok_id"]).unlink(missing_ok=True)
 
 
+def _done_markup(friend):
+    return InlineKeyboardMarkup([[InlineKeyboardButton("✅ Done", callback_data=f"done:{friend['id']}")]])
+
+
 def _views(n):
     n = n or 0
     for div, suffix in ((1_000_000, "M"), (1_000, "K")):
@@ -44,7 +48,7 @@ async def _prepare(friend) -> int:
     size = matcher.preload_size(friend)
     ready = db.ready_videos(friend["id"])
     fresh = db.unused_videos(friend["id"], friend["tags"])
-    candidates = sorted(ready + fresh, key=lambda v: int(v["tiktok_id"]), reverse=True)
+    candidates = matcher.preload_order(friend, ready + fresh)
     kept, added = set(), 0
     today = _today()
     for v in candidates:
@@ -78,18 +82,23 @@ async def post_video(bot, friend, v) -> bool:
     markup = InlineKeyboardMarkup([[
         InlineKeyboardButton("▶️ Open in TikTok", url=v["url"]),
         InlineKeyboardButton("🔄 Skip", callback_data=f"skip:{v['delivery_id']}"),
+        InlineKeyboardButton("✅ Done", callback_data=f"sent:{v['delivery_id']}"),
     ]])
     try:
         with open(_file(v["tiktok_id"]), "rb") as f:
             msg = await bot.send_video(
                 **chat, video=f, caption=text, supports_streaming=True, reply_markup=markup
             )
-        db.mark_delivered(v["delivery_id"], msg.video.file_id, msg.message_id)
+        db.mark_delivered(v["delivery_id"], msg.video.file_id, msg.message_id, _today())
         ok = True
     except (OSError, TelegramError):
         log.exception("send_video failed for %s, sending link", v["tiktok_id"])
-        msg = await bot.send_message(**chat, text=f"{text}\n{v['url']}", reply_markup=markup)
-        db.mark_delivered(v["delivery_id"], None, msg.message_id)
+        try:
+            msg = await bot.send_message(**chat, text=f"{text}\n{v['url']}", reply_markup=markup)
+        except TelegramError:
+            log.exception("link fallback failed for %s", v["tiktok_id"])
+            return False  # row stays ready, file kept for the next try
+        db.mark_delivered(v["delivery_id"], None, msg.message_id, _today())
         ok = False
     _drop_file(v)
     return ok
@@ -102,9 +111,12 @@ async def deliver_friend(bot, friend) -> int:
     chat = dict(chat_id=config.GROUP_CHAT_ID, message_thread_id=friend["topic_id"])
     for v in videos:
         await post_video(bot, friend, v)
-    db.ensure_day(friend["id"], _today())
-    done = InlineKeyboardMarkup([[InlineKeyboardButton("✅ Done", callback_data=f"done:{friend['id']}")]])
-    await bot.send_message(**chat, text=f"{friend['name']} · 0/{len(videos)} sent", reply_markup=done)
+    today = _today()
+    db.ensure_day(friend["id"], today)
+    msg = await bot.send_message(
+        **chat, text=f"{friend['name']} · 0/{friend['daily_count']} sent", reply_markup=_done_markup(friend)
+    )
+    db.set_setting(f"summary:{friend['id']}:{today}", msg.message_id)
     return len(videos)
 
 
@@ -119,22 +131,28 @@ async def skip(bot, delivery_id) -> str:
     except TelegramError:
         log.exception("couldn't delete skipped message %s", d["message_id"])
     friend = db.get_friend_by_id(d["friend_id"])
-    ready = db.ready_videos(friend["id"])
-    if not ready:
-        await prepare_friend(friend)
-        ready = db.ready_videos(friend["id"])
+    ready = db.ready_videos(friend["id"]) or await _refill(friend)
     if not ready:
         return "No more videos right now"
     await post_video(bot, friend, ready[0])
     return "ok"
 
 
+async def _refill(friend) -> list:
+    """Prepare; if still nothing is ready, fetch deeper from this friend's creators and prepare again.
+    Not called under the friend's lock (prepare_friend takes it)."""
+    await prepare_friend(friend)
+    if not db.ready_videos(friend["id"]):
+        await discovery.discover(friend["tags"], per_creator=100)
+        await prepare_friend(friend)
+    return db.ready_videos(friend["id"])
+
+
 async def more(bot, friend, n) -> int:
     """Post up to n extra ready videos (newest first); prepare once if too few are ready."""
     ready = db.ready_videos(friend["id"])
     if len(ready) < n:
-        await prepare_friend(friend)
-        ready = db.ready_videos(friend["id"])
+        ready = await _refill(friend)
     for v in ready[:n]:
         await post_video(bot, friend, v)
     return len(ready[:n])
@@ -149,5 +167,37 @@ def mark_done(friend_id) -> str | None:
     return friend["name"]
 
 
-async def deliver_all(bot) -> dict[str, int]:
-    return {f["name"]: await deliver_friend(bot, f) for f in db.list_friends(include_paused=False)}
+async def mark_sent(bot, delivery_id) -> bool:
+    """Mark one posted video sent and update today's summary. False if it isn't 'delivered'."""
+    d = db.get_delivery(delivery_id)
+    if not d or d["status"] != "delivered":
+        return False
+    db.set_status(delivery_id, "sent")
+    friend, today = db.get_friend_by_id(d["friend_id"]), _today()
+    sent = db.sent_count(friend["id"], today)
+    if sent >= friend["daily_count"]:
+        db.mark_done(friend["id"], today)
+        text, markup = f"{friend['name']} · ✅ Sent", None
+    else:
+        text, markup = f"{friend['name']} · {sent}/{friend['daily_count']} sent", _done_markup(friend)
+    summary = db.get_setting(f"summary:{friend['id']}:{today}")
+    if summary:
+        try:
+            await bot.edit_message_text(
+                text, chat_id=config.GROUP_CHAT_ID, message_id=int(summary), reply_markup=markup
+            )
+        except TelegramError:
+            log.exception("couldn't update summary for %s", friend["name"])
+    return True
+
+
+async def deliver_all(bot) -> dict[str, int | str]:
+    """{name: posted count, or "failed: <reason>"}; one friend's error doesn't stop the others."""
+    res = {}
+    for f in db.list_friends(include_paused=False):
+        try:
+            res[f["name"]] = await deliver_friend(bot, f)
+        except Exception as e:
+            log.exception("delivery failed for %s", f["name"])
+            res[f["name"]] = f"failed: {e}"
+    return res

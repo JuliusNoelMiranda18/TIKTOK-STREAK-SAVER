@@ -1,7 +1,11 @@
+import logging
+
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 
 from app import config, db, handlers
+
+log = logging.getLogger("bot")
 
 
 async def id_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -15,9 +19,28 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text("Hi! You're the owner.")
 
 
+async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    log.error("update failed", exc_info=context.error)
+    if not isinstance(update, Update) or not update.effective_user or update.effective_user.id != config.OWNER_ID:
+        return
+    text = f"Command failed: {context.error}"
+    try:
+        if update.callback_query:
+            await update.callback_query.answer(text[:200])
+        elif update.effective_message:
+            await update.effective_message.reply_text(text)
+    except Exception:
+        log.exception("couldn't report the error to the owner")
+
+
 def main() -> None:
     db.init_db()
-    app = Application.builder().token(config.BOT_TOKEN).build()
+    # Telegram can answer late; uploads are 6-20 MB. Defaults (5 s) aborted commands.
+    app = (
+        Application.builder().token(config.BOT_TOKEN)
+        .read_timeout(30).write_timeout(30).connect_timeout(15).media_write_timeout(120)
+        .build()
+    )
     app.add_handler(handlers.addfriend_conv)
     app.add_handler(handlers.edit_conv)
     app.add_handler(handlers.friends_cmd)
@@ -28,8 +51,10 @@ def main() -> None:
     app.add_handler(handlers.more_cmd)
     app.add_handler(handlers.skip_cb_handler)
     app.add_handler(handlers.done_cb_handler)
+    app.add_handler(handlers.sent_cb_handler)
     app.add_handler(CommandHandler("id", id_cmd))
     app.add_handler(CommandHandler("start", start))
+    app.add_error_handler(on_error)
     app.run_polling()
 
 

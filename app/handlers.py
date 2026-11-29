@@ -2,7 +2,7 @@ import logging
 import re
 import sqlite3
 
-from telegram import Update
+from telegram import InlineKeyboardMarkup, Update
 from telegram.error import TelegramError
 from telegram.ext import CallbackQueryHandler, CommandHandler, ContextTypes, ConversationHandler, MessageHandler, filters
 
@@ -15,6 +15,14 @@ TEXT = filters.TEXT & ~filters.COMMAND & OWNER
 log = logging.getLogger("handlers")
 
 NAME, TAGS, COUNT = range(3)
+
+
+async def _quiet(coro):
+    """Status messages must not abort a command (Telegram sometimes answers late)."""
+    try:
+        return await coro
+    except TelegramError:
+        log.exception("status message failed")
 
 
 async def addfriend(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -118,7 +126,10 @@ async def remove(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not friend:
         await update.message.reply_text(f"No friend named {name}.")
         return
+    ready = db.ready_videos(friend["id"])
     db.remove_friend(name)
+    for v in ready:
+        delivery._drop_file(v)  # only if no other friend still has it ready
     try:
         await context.bot.close_forum_topic(chat_id=config.GROUP_CHAT_ID, message_thread_id=friend["topic_id"])
     except TelegramError as e:
@@ -180,7 +191,7 @@ async def link(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def runnow(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     job = context.args[:1]
     if job == ["prepare"]:
-        await update.message.reply_text("Preparing…")
+        await _quiet(update.message.reply_text("Preparing…"))
         res = await delivery.prepare_all()
         await update.message.reply_text(
             "Preloaded: " + ", ".join(f"{n} +{c}" for n, c in res.items()) if res else "Nothing to prepare."
@@ -199,7 +210,7 @@ async def runnow(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not tags:
         await update.message.reply_text("No creators yet. Use /addfriend.")
         return
-    await update.message.reply_text("Searching " + ", ".join("@" + t for t in tags) + " …")
+    await _quiet(update.message.reply_text("Searching " + ", ".join("@" + t for t in tags) + " …"))
     n = await discovery.discover(tags)
     await update.message.reply_text(f"Done: {n} new videos.")
 
@@ -217,6 +228,8 @@ async def more(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not friend:
         await update.message.reply_text(f"No friend named {name}.")
         return
+    if not db.ready_videos(friend["id"]):
+        await _quiet(update.message.reply_text("Preparing more videos…"))
     posted = await delivery.more(context.bot, friend, n)
     if not posted:
         await update.message.reply_text("No more videos right now.")
@@ -231,10 +244,19 @@ async def skip_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await query.answer()
         return
     delivery_id = int(query.data.split(":")[1])
+    d = db.get_delivery(delivery_id)
+    friend = d and db.get_friend_by_id(d["friend_id"])
+    preparing = bool(friend and d["status"] == "delivered" and not db.ready_videos(friend["id"]))
+    if preparing:  # answer now: a callback can't wait for prepare/discovery
+        await _quiet(query.answer("Preparing more videos…"))
     status = await delivery.skip(context.bot, delivery_id)
-    await query.answer(None if status == "ok" else status)
+    if not preparing:
+        await query.answer(None if status == "ok" else status)
+    elif status != "ok":  # callback already answered, so tell the owner in the topic
+        await _quiet(context.bot.send_message(
+            chat_id=config.GROUP_CHAT_ID, message_thread_id=friend["topic_id"], text=status
+        ))
     if status == "ok":  # top up the preload without making the tap wait
-        friend = db.get_friend_by_id(db.get_delivery(delivery_id)["friend_id"])
         context.application.create_task(delivery.prepare_friend(friend))
 
 
@@ -254,6 +276,27 @@ async def done_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await query.answer("Marked done")
 
 
+async def sent_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    if update.effective_user.id != config.OWNER_ID:
+        await query.answer()
+        return
+    if not await delivery.mark_sent(context.bot, int(query.data.split(":")[1])):
+        await query.answer("Already marked")
+        return
+    msg = query.message
+    markup = InlineKeyboardMarkup([[msg.reply_markup.inline_keyboard[0][0]]])  # keep only Open in TikTok
+    try:
+        if msg.video:
+            await query.edit_message_caption(caption=f"{msg.caption} · ✅ Sent", reply_markup=markup)
+        else:  # link fallback card is a text message
+            await query.edit_message_text(f"{msg.text} · ✅ Sent", reply_markup=markup)
+    except TelegramError:
+        log.exception("couldn't edit sent card")
+    await query.answer("Marked sent")
+
+
+sent_cb_handler = CallbackQueryHandler(sent_cb, pattern=r"^sent:\d+$")
 skip_cb_handler = CallbackQueryHandler(skip_cb, pattern=r"^skip:\d+$")
 done_cb_handler = CallbackQueryHandler(done_cb, pattern=r"^done:\d+$")
 friends_cmd = CommandHandler("friends", friends, filters=OWNER)
