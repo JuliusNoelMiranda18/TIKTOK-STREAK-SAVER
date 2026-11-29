@@ -3,9 +3,9 @@ import sqlite3
 
 from telegram import Update
 from telegram.error import TelegramError
-from telegram.ext import CommandHandler, ContextTypes, ConversationHandler, MessageHandler, filters
+from telegram.ext import CallbackQueryHandler, CommandHandler, ContextTypes, ConversationHandler, MessageHandler, filters
 
-from app import config, db, discovery
+from app import config, db, delivery, discovery
 
 # Empty when OWNER_ID is None; allow_empty=False (default) then lets nobody through.
 OWNER = filters.User(user_id=config.OWNER_ID)
@@ -187,6 +187,20 @@ async def runnow(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(f"Done: {n} new videos.")
 
 
+async def skip_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    if update.effective_user.id != config.OWNER_ID:
+        await query.answer()
+        return
+    delivery_id = int(query.data.split(":")[1])
+    status = await delivery.skip(context.bot, delivery_id)
+    await query.answer(None if status == "ok" else status)
+    if status == "ok":  # top up the preload without making the tap wait
+        friend = db.get_friend_by_id(db.get_delivery(delivery_id)["friend_id"])
+        context.application.create_task(delivery.prepare_friend(friend))
+
+
+skip_cb_handler = CallbackQueryHandler(skip_cb, pattern=r"^skip:\d+$")
 friends_cmd = CommandHandler("friends", friends, filters=OWNER)
 runnow_cmd = CommandHandler("runnow", runnow, filters=OWNER)
 link_cmd = CommandHandler("link", link, filters=OWNER)

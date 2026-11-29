@@ -95,6 +95,11 @@ def get_friend(name):
         return _friend(conn.execute("SELECT * FROM friends WHERE name = ?", (name,)).fetchone())
 
 
+def get_friend_by_id(friend_id):
+    with closing(_connect()) as conn:
+        return _friend(conn.execute("SELECT * FROM friends WHERE id = ?", (friend_id,)).fetchone())
+
+
 def update_friend(name, tags=None, daily_count=None):
     fields = {}
     if tags is not None:
@@ -171,6 +176,17 @@ def add_delivery(friend_id, video_id, date, status):
 def delete_delivery(delivery_id):
     with closing(_connect()) as conn, conn:
         conn.execute("DELETE FROM deliveries WHERE id = ?", (delivery_id,))
+
+
+def get_delivery(delivery_id):
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT * FROM deliveries WHERE id = ?", (delivery_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def set_status(delivery_id, status):
+    with closing(_connect()) as conn, conn:
+        conn.execute("UPDATE deliveries SET status = ? WHERE id = ?", (status, delivery_id))
 
 
 def mark_delivered(delivery_id, tg_file_id, message_id):

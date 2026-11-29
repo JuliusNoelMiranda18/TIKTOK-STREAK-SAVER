@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from telegram.error import TelegramError
 from app import config, db, downloader, matcher
 
 log = logging.getLogger("delivery")
+_locks = defaultdict(asyncio.Lock)  # per friend: concurrent prepares would add duplicate ready rows
 
 
 def _today():
@@ -34,6 +36,11 @@ def _views(n):
 
 
 async def prepare_friend(friend) -> int:
+    async with _locks[friend["id"]]:
+        return await _prepare(friend)
+
+
+async def _prepare(friend) -> int:
     size = matcher.preload_size(friend)
     ready = db.ready_videos(friend["id"])
     fresh = db.unused_videos(friend["id"], friend["tags"])
@@ -64,34 +71,62 @@ async def prepare_all() -> dict[str, int]:
     return {f["name"]: await prepare_friend(f) for f in db.list_friends(include_paused=False)}
 
 
+async def post_video(bot, friend, v) -> bool:
+    """Post one ready video card in the friend's topic; True if sent as a playable video."""
+    chat = dict(chat_id=config.GROUP_CHAT_ID, message_thread_id=friend["topic_id"])
+    text = f"@{v['tag']} · {_views(v['views'])} views"
+    markup = InlineKeyboardMarkup([[
+        InlineKeyboardButton("▶️ Open in TikTok", url=v["url"]),
+        InlineKeyboardButton("🔄 Skip", callback_data=f"skip:{v['delivery_id']}"),
+    ]])
+    try:
+        with open(_file(v["tiktok_id"]), "rb") as f:
+            msg = await bot.send_video(
+                **chat, video=f, caption=text, supports_streaming=True, reply_markup=markup
+            )
+        db.mark_delivered(v["delivery_id"], msg.video.file_id, msg.message_id)
+        ok = True
+    except (OSError, TelegramError):
+        log.exception("send_video failed for %s, sending link", v["tiktok_id"])
+        msg = await bot.send_message(**chat, text=f"{text}\n{v['url']}", reply_markup=markup)
+        db.mark_delivered(v["delivery_id"], None, msg.message_id)
+        ok = False
+    _drop_file(v)
+    return ok
+
+
 async def deliver_friend(bot, friend) -> int:
     videos = db.ready_videos(friend["id"])[: friend["daily_count"]]
     if not videos:
         return 0
     chat = dict(chat_id=config.GROUP_CHAT_ID, message_thread_id=friend["topic_id"])
     for v in videos:
-        text = f"@{v['tag']} · {_views(v['views'])} views"
-        markup = InlineKeyboardMarkup([[
-            InlineKeyboardButton("▶️ Open in TikTok", url=v["url"]),
-            InlineKeyboardButton("🔄 Skip", callback_data=f"skip:{v['delivery_id']}"),
-        ]])
-        path = _file(v["tiktok_id"])
-        try:
-            with open(path, "rb") as f:
-                msg = await bot.send_video(
-                    **chat, video=f, caption=text, supports_streaming=True, reply_markup=markup
-                )
-            db.mark_delivered(v["delivery_id"], msg.video.file_id, msg.message_id)
-            _drop_file(v)
-        except (OSError, TelegramError):
-            log.exception("send_video failed for %s, sending link", v["tiktok_id"])
-            msg = await bot.send_message(**chat, text=f"{text}\n{v['url']}", reply_markup=markup)
-            db.mark_delivered(v["delivery_id"], None, msg.message_id)
-            _drop_file(v)
+        await post_video(bot, friend, v)
     db.ensure_day(friend["id"], _today())
     done = InlineKeyboardMarkup([[InlineKeyboardButton("✅ Done", callback_data=f"done:{friend['id']}")]])
     await bot.send_message(**chat, text=f"{friend['name']} · 0/{len(videos)} sent", reply_markup=done)
     return len(videos)
+
+
+async def skip(bot, delivery_id) -> str:
+    """Replace a posted video with the next ready one. Returns "ok" or a message for the owner."""
+    d = db.get_delivery(delivery_id)
+    if not d or d["status"] != "delivered":
+        return "Already skipped"
+    db.set_status(delivery_id, "skipped")  # row stays: the video never returns for this friend
+    try:
+        await bot.delete_message(chat_id=config.GROUP_CHAT_ID, message_id=d["message_id"])
+    except TelegramError:
+        log.exception("couldn't delete skipped message %s", d["message_id"])
+    friend = db.get_friend_by_id(d["friend_id"])
+    ready = db.ready_videos(friend["id"])
+    if not ready:
+        await prepare_friend(friend)
+        ready = db.ready_videos(friend["id"])
+    if not ready:
+        return "No more videos right now"
+    await post_video(bot, friend, ready[0])
+    return "ok"
 
 
 async def deliver_all(bot) -> dict[str, int]:
