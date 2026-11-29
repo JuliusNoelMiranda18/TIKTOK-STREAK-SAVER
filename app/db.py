@@ -1,0 +1,123 @@
+import os
+import sqlite3
+from contextlib import closing
+
+from app import config
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS friends (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    tags TEXT NOT NULL DEFAULT '',
+    daily_count INTEGER NOT NULL,
+    topic_id INTEGER,
+    paused INTEGER NOT NULL DEFAULT 0,
+    streak INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS videos (
+    id INTEGER PRIMARY KEY,
+    tiktok_id TEXT NOT NULL UNIQUE,
+    url TEXT NOT NULL,
+    tag TEXT,
+    author TEXT,
+    caption TEXT,
+    views INTEGER,
+    source TEXT NOT NULL DEFAULT 'auto',
+    fetched_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS deliveries (
+    id INTEGER PRIMARY KEY,
+    friend_id INTEGER NOT NULL,
+    video_id INTEGER NOT NULL,
+    date TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'ready',
+    tg_file_id TEXT,
+    message_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS days (
+    friend_id INTEGER NOT NULL,
+    date TEXT NOT NULL,
+    done INTEGER NOT NULL DEFAULT 0,
+    muted INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (friend_id, date)
+);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+"""
+
+
+def _connect():
+    # Reads config.DB_PATH at call time so tests can monkeypatch it.
+    conn = sqlite3.connect(config.DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db():
+    os.makedirs(os.path.dirname(config.DB_PATH) or ".", exist_ok=True)
+    with closing(_connect()) as conn, conn:
+        conn.executescript(SCHEMA)
+
+
+def _tags_csv(tags):
+    cleaned = (t.strip().lstrip("#").strip().lower() for t in tags)
+    return ",".join(t for t in cleaned if t)
+
+
+def _friend(row):
+    if row is None:
+        return None
+    d = dict(row)
+    d["tags"] = d["tags"].split(",") if d["tags"] else []
+    return d
+
+
+def add_friend(name, tags, daily_count, topic_id):
+    with closing(_connect()) as conn, conn:
+        cur = conn.execute(
+            "INSERT INTO friends (name, tags, daily_count, topic_id) VALUES (?, ?, ?, ?)",
+            (name, _tags_csv(tags), daily_count, topic_id),
+        )
+        return cur.lastrowid
+
+
+def list_friends(include_paused=True):
+    sql = "SELECT * FROM friends" + ("" if include_paused else " WHERE paused = 0") + " ORDER BY id"
+    with closing(_connect()) as conn:
+        return [_friend(r) for r in conn.execute(sql)]
+
+
+def get_friend(name):
+    with closing(_connect()) as conn:
+        return _friend(conn.execute("SELECT * FROM friends WHERE name = ?", (name,)).fetchone())
+
+
+def update_friend(name, tags=None, daily_count=None):
+    fields = {}
+    if tags is not None:
+        fields["tags"] = _tags_csv(tags)
+    if daily_count is not None:
+        fields["daily_count"] = daily_count
+    if not fields:
+        return False
+    sets = ", ".join(f"{k} = ?" for k in fields)
+    with closing(_connect()) as conn, conn:
+        cur = conn.execute(f"UPDATE friends SET {sets} WHERE name = ?", (*fields.values(), name))
+        return cur.rowcount > 0
+
+
+def set_paused(name, paused):
+    with closing(_connect()) as conn, conn:
+        cur = conn.execute("UPDATE friends SET paused = ? WHERE name = ?", (int(paused), name))
+        return cur.rowcount > 0
+
+
+def remove_friend(name):
+    friend = get_friend(name)
+    if friend:
+        with closing(_connect()) as conn, conn:
+            conn.execute("DELETE FROM friends WHERE id = ?", (friend["id"],))
+    return friend

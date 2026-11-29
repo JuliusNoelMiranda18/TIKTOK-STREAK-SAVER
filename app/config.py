@@ -22,6 +22,6 @@ DELIVERY_TIME = time(19, 0, tzinfo=TZ)
 REMINDER_TIMES = [time(21, 0, tzinfo=TZ), time(22, 30, tzinfo=TZ), time(23, 30, tzinfo=TZ)]
 ROLLOVER_TIME = time(0, 0, tzinfo=TZ)
 
-DB_PATH = "streak.db"
+DB_PATH = "data/streak.db"
 TMP_DIR = "tmp"
 DEFAULT_VIDEOS_PER_DAY = 2
