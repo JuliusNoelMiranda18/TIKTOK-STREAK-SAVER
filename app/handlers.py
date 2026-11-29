@@ -228,9 +228,12 @@ async def more(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not friend:
         await update.message.reply_text(f"No friend named {name}.")
         return
-    if not db.ready_videos(friend["id"]):
+    preparing = not db.ready_videos(friend["id"])
+    if preparing:
         await _quiet(update.message.reply_text("Preparing more videos…"))
-    posted = await delivery.more(context.bot, friend, n)
+    posted, refilled = await delivery.more(context.bot, friend, n)
+    if preparing and refilled:
+        await _quiet(update.message.reply_text(f"✅ Done preparing: {refilled} videos ready"))
     if not posted:
         await update.message.reply_text("No more videos right now.")
         return

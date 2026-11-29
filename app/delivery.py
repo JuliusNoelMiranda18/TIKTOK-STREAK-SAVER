@@ -131,9 +131,18 @@ async def skip(bot, delivery_id) -> str:
     except TelegramError:
         log.exception("couldn't delete skipped message %s", d["message_id"])
     friend = db.get_friend_by_id(d["friend_id"])
-    ready = db.ready_videos(friend["id"]) or await _refill(friend)
+    ready = db.ready_videos(friend["id"])
     if not ready:
-        return "No more videos right now"
+        ready = await _refill(friend)
+        if not ready:
+            return "No more videos right now"
+        try:  # owner saw "Preparing more videos…"; a slow Telegram must not stop the replacement
+            await bot.send_message(
+                chat_id=config.GROUP_CHAT_ID, message_thread_id=friend["topic_id"],
+                text=f"✅ Done preparing: {len(ready)} videos ready",
+            )
+        except TelegramError:
+            log.exception("done-preparing notice failed for %s", friend["name"])
     await post_video(bot, friend, ready[0])
     return "ok"
 
@@ -148,14 +157,16 @@ async def _refill(friend) -> list:
     return db.ready_videos(friend["id"])
 
 
-async def more(bot, friend, n) -> int:
-    """Post up to n extra ready videos (newest first); prepare once if too few are ready."""
-    ready = db.ready_videos(friend["id"])
+async def more(bot, friend, n) -> tuple[int, int | None]:
+    """Post up to n extra ready videos (newest first); prepare once if too few are ready.
+    Returns (posted, ready count after the refill, or None if no refill ran)."""
+    ready, refilled = db.ready_videos(friend["id"]), None
     if len(ready) < n:
         ready = await _refill(friend)
+        refilled = len(ready)
     for v in ready[:n]:
         await post_video(bot, friend, v)
-    return len(ready[:n])
+    return len(ready[:n]), refilled
 
 
 def mark_done(friend_id) -> str | None:
