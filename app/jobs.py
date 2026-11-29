@@ -44,13 +44,30 @@ async def run_delivery(context) -> None:
         log.exception("delivery job failed")
 
 
+REMINDER_PREFIX = {1: "🔔 Still to send: ", 2: "⏰ 90 min left: ", 3: "🚨 Streak at risk: "}
+
+
+def reminder_text(level: int, names: list[str]) -> str | None:
+    return REMINDER_PREFIX[level] + ", ".join(names) if names else None
+
+
+async def send_reminder(context) -> None:
+    try:
+        text = reminder_text(context.job.data, [f["name"] for f in db.pending_friends(delivery._today())])
+        if text:
+            await context.bot.send_message(config.GROUP_CHAT_ID, text)
+    except Exception:
+        log.exception("reminder job failed")
+
+
 def register(app) -> None:
     t = delivery_time()
-    for cb, name, when in (
-        (run_discovery, "discovery", _before(t, 60)),
-        (run_prepare, "prepare", _before(t, 50)),
-        (run_delivery, "delivery", t),
+    for cb, name, when, data in (
+        (run_discovery, "discovery", _before(t, 60), None),
+        (run_prepare, "prepare", _before(t, 50), None),
+        (run_delivery, "delivery", t, None),
+        *((send_reminder, f"reminder{i}", rt, i) for i, rt in enumerate(config.REMINDER_TIMES, 1)),
     ):
         for job in app.job_queue.get_jobs_by_name(name):
             job.schedule_removal()
-        app.job_queue.run_daily(cb, time=when, name=name)
+        app.job_queue.run_daily(cb, time=when, name=name, data=data)

@@ -255,3 +255,13 @@ def ready_count(video_id):
         return conn.execute(
             "SELECT COUNT(*) FROM deliveries WHERE video_id = ? AND status = 'ready'", (video_id,)
         ).fetchone()[0]
+
+
+def pending_friends(date):
+    # No days row = nothing delivered that day, so nothing to remind about.
+    sql = (
+        "SELECT f.* FROM friends f JOIN days d ON d.friend_id = f.id"
+        " WHERE d.date = ? AND d.done = 0 AND d.muted = 0 AND f.paused = 0 ORDER BY f.id"
+    )
+    with closing(_connect()) as conn:
+        return [_friend(r) for r in conn.execute(sql, (date,))]
