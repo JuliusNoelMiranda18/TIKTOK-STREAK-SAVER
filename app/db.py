@@ -146,3 +146,49 @@ def unused_videos(friend_id, tags):
     )
     with closing(_connect()) as conn:
         return [dict(r) for r in conn.execute(sql, (*tags, friend_id))]
+
+
+def ready_videos(friend_id):
+    # Ready deliveries joined with their video; "id" is the video id, "delivery_id" the row.
+    sql = (
+        "SELECT v.*, d.id AS delivery_id FROM deliveries d JOIN videos v ON v.id = d.video_id"
+        " WHERE d.friend_id = ? AND d.status = 'ready'"
+        " ORDER BY CAST(v.tiktok_id AS INTEGER) DESC"
+    )
+    with closing(_connect()) as conn:
+        return [dict(r) for r in conn.execute(sql, (friend_id,))]
+
+
+def add_delivery(friend_id, video_id, date, status):
+    with closing(_connect()) as conn, conn:
+        cur = conn.execute(
+            "INSERT INTO deliveries (friend_id, video_id, date, status) VALUES (?, ?, ?, ?)",
+            (friend_id, video_id, date, status),
+        )
+        return cur.lastrowid
+
+
+def delete_delivery(delivery_id):
+    with closing(_connect()) as conn, conn:
+        conn.execute("DELETE FROM deliveries WHERE id = ?", (delivery_id,))
+
+
+def mark_delivered(delivery_id, tg_file_id, message_id):
+    with closing(_connect()) as conn, conn:
+        conn.execute(
+            "UPDATE deliveries SET status = 'delivered', tg_file_id = ?, message_id = ? WHERE id = ?",
+            (tg_file_id, message_id, delivery_id),
+        )
+
+
+def ensure_day(friend_id, date):
+    with closing(_connect()) as conn, conn:
+        conn.execute("INSERT OR IGNORE INTO days (friend_id, date) VALUES (?, ?)", (friend_id, date))
+
+
+def ready_count(video_id):
+    # Friends still waiting on this video; tmp file is shared between them.
+    with closing(_connect()) as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM deliveries WHERE video_id = ? AND status = 'ready'", (video_id,)
+        ).fetchone()[0]
