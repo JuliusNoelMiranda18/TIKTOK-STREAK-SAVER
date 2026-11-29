@@ -28,14 +28,14 @@ async def got_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         await update.message.reply_text(f"{name} already exists.")
         return ConversationHandler.END
     context.user_data["name"] = name
-    await update.message.reply_text("Hashtags? (comma separated, e.g. nba, lakers)")
+    await update.message.reply_text("Creators? (TikTok usernames, comma separated, e.g. nba, houseofhighlights)")
     return TAGS
 
 
 async def got_tags(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    tags = [t for t in re.split(r"[,\s]+", update.message.text) if t.strip().lstrip("#")]
+    tags = [t for t in re.split(r"[,\s]+", update.message.text) if t.strip().lstrip("#@")]
     if not tags:
-        await update.message.reply_text("Hashtags? (comma separated, e.g. nba, lakers)")
+        await update.message.reply_text("Creators? (TikTok usernames, comma separated, e.g. nba, houseofhighlights)")
         return TAGS
     context.user_data["tags"] = tags
     await update.message.reply_text("Videos per day? (1–5)")
@@ -65,7 +65,7 @@ async def got_count(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         text=f"Videos for {name} will appear here.",
     )
     saved = db.get_friend(name)["tags"]
-    await update.message.reply_text(f"Added {name} · {' '.join('#' + t for t in saved)} · {count}/day")
+    await update.message.reply_text(f"Added {name} · {_tags_str(saved)} · {count}/day")
     return ConversationHandler.END
 
 
@@ -78,7 +78,7 @@ EDIT_TAGS, EDIT_COUNT = range(3, 5)
 
 
 def _tags_str(tags):
-    return " ".join("#" + t for t in tags)
+    return " ".join("@" + t for t in tags)
 
 
 async def friends(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -134,7 +134,7 @@ async def edit(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         await update.message.reply_text(f"No friend named {name}.")
         return ConversationHandler.END
     context.user_data["edit_name"] = friend["name"]
-    await update.message.reply_text(f"New hashtags? (send - to keep: {_tags_str(friend['tags'])})")
+    await update.message.reply_text(f"New creators? (send - to keep: {_tags_str(friend['tags'])})")
     return EDIT_TAGS
 
 
@@ -142,9 +142,9 @@ async def edit_tags(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     text = update.message.text.strip()
     tags = None
     if text != "-":
-        tags = [t for t in re.split(r"[,\s]+", text) if t.strip().lstrip("#")]
+        tags = [t for t in re.split(r"[,\s]+", text) if t.strip().lstrip("#@")]
         if not tags:
-            await update.message.reply_text("New hashtags? (send - to keep)")
+            await update.message.reply_text("New creators? (send - to keep)")
             return EDIT_TAGS
     context.user_data["edit_tags"] = tags
     current = db.get_friend(context.user_data["edit_name"])["daily_count"]
@@ -169,7 +169,7 @@ async def edit_count(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
 
 async def link(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if len(context.args) < 2:
-        await update.message.reply_text("Usage: /link <url> <tag>")
+        await update.message.reply_text("Usage: /link <url> <creator>")
         return
     await update.message.reply_text(await discovery.add_link(context.args[0], context.args[-1]))
 
@@ -180,9 +180,9 @@ async def runnow(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     tags = sorted({t for f in db.list_friends() for t in f["tags"] if t})
     if not tags:
-        await update.message.reply_text("No hashtags yet. Use /addfriend.")
+        await update.message.reply_text("No creators yet. Use /addfriend.")
         return
-    await update.message.reply_text("Searching " + ", ".join("#" + t for t in tags) + " …")
+    await update.message.reply_text("Searching " + ", ".join("@" + t for t in tags) + " …")
     n = await discovery.discover(tags)
     await update.message.reply_text(f"Done: {n} new videos.")
 

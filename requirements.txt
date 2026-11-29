@@ -1,5 +1,5 @@
 python-telegram-bot[job-queue]
-TikTokApi
+curl_cffi
 yt-dlp
 python-dotenv
 pytest

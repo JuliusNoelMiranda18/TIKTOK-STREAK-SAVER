@@ -63,7 +63,7 @@ def init_db():
 
 
 def _tags_csv(tags):
-    cleaned = (t.strip().lstrip("#").strip().lower() for t in tags)
+    cleaned = (t.strip().lstrip("#@").strip().lower() for t in tags)
     return ",".join(t for t in cleaned if t)
 
 

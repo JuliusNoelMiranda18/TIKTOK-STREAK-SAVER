@@ -2,51 +2,46 @@ import asyncio
 import logging
 
 import yt_dlp
-from TikTokApi import TikTokApi
 
 from app import db
 
 log = logging.getLogger("discovery")
 
 
-async def _fetch(api, tag, per_tag):
-    videos = []
-    async for v in api.hashtag(name=tag).videos(count=per_tag):
-        d = v.as_dict
-        author = d.get("author")
-        author = author.get("uniqueId") if isinstance(author, dict) else author
-        stats = d.get("statsV2") or d.get("stats") or {}
-        videos.append({
-            "tiktok_id": str(v.id),
-            "url": f"https://www.tiktok.com/@{author}/video/{v.id}",
-            "tag": tag,
-            "author": author,
-            "caption": d.get("desc"),
-            "views": int(stats.get("playCount") or 0),
-        })
-    return videos
+def _fetch_creator(creator, per_creator):
+    opts = {"quiet": True, "extract_flat": True, "playlistend": per_creator, "skip_download": True}
+    info = yt_dlp.YoutubeDL(opts).extract_info(f"https://www.tiktok.com/@{creator}", download=False)
+    return [{
+        "tiktok_id": str(e["id"]),
+        "url": f"https://www.tiktok.com/@{creator}/video/{e['id']}",
+        "tag": creator,
+        "author": e.get("uploader") or creator,
+        "caption": e.get("title") or e.get("description"),
+        "views": int(e.get("view_count") or 0),
+    } for e in info["entries"]]
 
 
-async def discover(tags, per_tag=30):
-    tags = [t.strip().lstrip("#").strip().lower() for t in tags]
+async def discover(creators, per_creator=30):
     found = []
+    for c in creators:
+        c = c.strip().lstrip("#@").strip().lower()
+        if not c:
+            continue
+        try:
+            found += await asyncio.to_thread(_fetch_creator, c, per_creator)
+        except Exception:
+            log.exception("discovery failed for creator %r", c)
     try:
-        async with TikTokApi() as api:
-            await api.create_sessions(num_sessions=1)  # launches a Playwright browser
-            for tag in filter(None, tags):
-                try:
-                    found += await _fetch(api, tag, per_tag)
-                except Exception:
-                    log.exception("discovery failed for tag %r", tag)
+        return db.save_videos(found) if found else 0
     except Exception:
-        log.exception("discovery could not start TikTokApi")
-    return db.save_videos(found) if found else 0
+        log.exception("discovery could not save videos")
+        return 0
 
 
 async def add_link(url, tag):
-    tag = tag.strip().lstrip("#").strip().lower()
+    tag = tag.strip().lstrip("#@").strip().lower()
     if not tag:
-        return "Usage: /link <url> <tag>"
+        return "Usage: /link <url> <creator>"
     try:
         opts = {"quiet": True, "skip_download": True}
         info = await asyncio.to_thread(yt_dlp.YoutubeDL(opts).extract_info, url, download=False)
@@ -64,4 +59,4 @@ async def add_link(url, tag):
     except Exception:
         log.exception("add_link failed for %r", url)
         return "Couldn't read that link."
-    return f"Added to #{tag}" if saved else "Already in pool"
+    return f"Added to @{tag}" if saved else "Already in pool"
