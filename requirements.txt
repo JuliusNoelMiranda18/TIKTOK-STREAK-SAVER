@@ -1,0 +1,5 @@
+python-telegram-bot[job-queue]
+TikTokApi
+yt-dlp
+python-dotenv
+pytest

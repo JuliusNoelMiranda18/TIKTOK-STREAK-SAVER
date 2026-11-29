@@ -1,0 +1,16 @@
+# Obsidian vault: architecture, plan, module map, fix log (local only)
+TIKTOK-VAULT/
+.DS_Store
+.obsidian/
+
+# Secrets and local data
+.env
+data/
+tmp/
+*.db
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
