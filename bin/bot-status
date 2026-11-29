@@ -1,0 +1,12 @@
+#!/bin/bash
+PROJECT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+INFO=$(launchctl print "gui/$(id -u)/com.tiktokstreaksaver.bot" 2>/dev/null)
+PID=$(echo "$INFO" | awk '/^\tpid = /{print $3}')
+STATE=$(echo "$INFO" | awk '/^\tstate = /{print $3}')
+if [ -n "$PID" ]; then
+    echo "🟢 running (PID $PID)"
+else
+    echo "🔴 stopped${STATE:+ (state: $STATE)}"
+fi
+echo "--- last 5 lines of logs/bot.log ---"
+tail -n 5 "$PROJECT/logs/bot.log" 2>/dev/null || echo "(no log yet)"

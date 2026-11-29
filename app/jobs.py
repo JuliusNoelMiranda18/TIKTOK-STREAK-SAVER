@@ -43,15 +43,44 @@ async def run_prepare(context) -> None:
         log.exception("prepare job failed")
 
 
+def save_last_delivery(res: dict) -> None:
+    """Store the /status line, e.g. "Nov 29 19:00 · julius 3, noel failed: …"."""
+    summary = ", ".join(f"{n} {r}" for n, r in res.items()) or "nothing to deliver"
+    db.set_setting("last_delivery", f"{datetime.now(config.TZ):%b %d %H:%M} · {summary}")
+    db.set_setting(f"delivered:{delivery._today()}", "1")  # catch-up skips this date
+
+
+_delivering = False  # set while run_delivery runs, so catch-up can't start a second one
+
+
 async def run_delivery(context) -> None:
+    global _delivering
+    _delivering = True
     try:
         res = await delivery.deliver_all(context.bot)
         log.info("delivery: %s", res)
+        save_last_delivery(res)
         failed = [f"{n} {r}" for n, r in res.items() if isinstance(r, str)]
         if failed:
             await context.bot.send_message(config.GROUP_CHAT_ID, "⚠️ Delivery problems: " + "; ".join(failed))
     except Exception:
         log.exception("delivery job failed")
+    finally:
+        _delivering = False
+
+
+async def run_catchup(context) -> None:
+    """Deliver once if today's delivery time passed without a delivery (Mac asleep/off)."""
+    try:
+        if _delivering or db.get_setting(f"delivered:{delivery._today()}") or not db.list_friends(include_paused=False):
+            return
+        if datetime.now(config.TZ).time() < delivery_time().replace(tzinfo=None):
+            return
+        log.info("catch-up delivery")
+        await delivery.prepare_all()
+        await run_delivery(context)
+    except Exception:
+        log.exception("catch-up job failed")
 
 
 REMINDER_PREFIX = {1: "🔔 Still to send: ", 2: "⏰ 90 min left: ", 3: "🚨 Streak at risk: "}
@@ -112,3 +141,6 @@ def register(app) -> None:
         for job in app.job_queue.get_jobs_by_name(name):
             job.schedule_removal()
         app.job_queue.run_daily(cb, time=when, name=name, data=data)
+    for job in app.job_queue.get_jobs_by_name("catchup"):
+        job.schedule_removal()
+    app.job_queue.run_repeating(run_catchup, interval=600, first=30, name="catchup")

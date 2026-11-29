@@ -1,6 +1,7 @@
 import logging
 import re
 import sqlite3
+from datetime import datetime
 
 from telegram import InlineKeyboardMarkup, Update
 from telegram.error import TelegramError
@@ -199,6 +200,7 @@ async def runnow(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     if job == ["delivery"]:
         res = await delivery.deliver_all(context.bot)
+        jobs.save_last_delivery(res)
         await update.message.reply_text(
             "Delivered: " + ", ".join(f"{n} {c}" for n, c in res.items()) if res else "Nothing to deliver."
         )
@@ -274,6 +276,33 @@ async def settime(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     db.set_setting("delivery_time", f"{int(m[1]):02d}:{m[2]}")
     jobs.register(context.application)
     await update.message.reply_text(f"🕖 Delivery set to {jobs.delivery_time():%H:%M} · {_schedule_str()}")
+
+
+def _dur(td):
+    """"2h 13m", "47m", "3d 2h"."""
+    d, m = divmod(int(td.total_seconds()) // 60, 1440)
+    h, m = divmod(m, 60)
+    return f"{d}d {h}h" if d else f"{h}h {m}m" if h else f"{m}m"
+
+
+async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    now = datetime.now(config.TZ)
+    started = context.bot_data["started"]
+    upcoming = [j for j in context.application.job_queue.jobs() if j.next_t]
+    if upcoming:
+        j = min(upcoming, key=lambda j: j.next_t)
+        nxt = f"Next: {j.name} at {j.next_t.astimezone(config.TZ):%H:%M} (in {_dur(j.next_t - now)})"
+    else:
+        nxt = "Next: nothing scheduled"
+    rows = db.list_friends()
+    paused = sum(1 for f in rows if f["paused"])
+    await update.message.reply_text("\n".join([
+        f"🟢 Online since {started:%H:%M} ({_dur(now - started)})",
+        f"Schedule: {_schedule_str()} · delivery {jobs.delivery_time():%H:%M}",
+        nxt,
+        f"Friends: {len(rows) - paused} active · {paused} paused",
+        f"Last delivery: {db.get_setting('last_delivery') or 'none yet'}",
+    ]))
 
 
 async def more(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -363,6 +392,7 @@ more_cmd = CommandHandler("more", more, filters=OWNER)
 mute_cmd = CommandHandler("mute", mute, filters=OWNER)
 today_cmd = CommandHandler("today", today, filters=OWNER)
 stats_cmd = CommandHandler("stats", stats, filters=OWNER)
+status_cmd = CommandHandler("status", status, filters=OWNER)
 settime_cmd = CommandHandler("settime", settime, filters=OWNER)
 link_cmd = CommandHandler("link", link, filters=OWNER)
 pause_cmd = CommandHandler("pause", pause, filters=OWNER)

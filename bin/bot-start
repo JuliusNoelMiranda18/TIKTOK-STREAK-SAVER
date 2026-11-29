@@ -1,0 +1,29 @@
+#!/bin/bash
+# Install the launchd agent (if needed) and start the bot.
+set -e
+PROJECT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+LABEL=com.tiktokstreaksaver.bot
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+DOMAIN="gui/$(id -u)"
+
+mkdir -p "$PROJECT/logs" "$HOME/Library/LaunchAgents"
+
+# A bot started by hand would answer every update twice (Telegram allows one poller).
+SVC_PID=$(launchctl print "$DOMAIN/$LABEL" 2>/dev/null | awk '/^\tpid = /{print $3}')
+for pid in $(pgrep -f "python.*bot\.py"); do
+    [ "$pid" = "$SVC_PID" ] && continue
+    [ "$(ps -o ppid= -p "$pid" | tr -d ' ')" = "$SVC_PID" ] && continue
+    # only this project's bot: absolute path in the command, or started from the project dir
+    ps -o command= -p "$pid" | grep -qF "$PROJECT/bot.py" \
+        || [ "$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')" = "$PROJECT" ] || continue
+    echo "bot.py is already running outside launchd (PID $pid). Stop it first (Ctrl+C in its terminal, or: kill $pid)."
+    exit 1
+done
+
+sed "s|__PROJECT__|$PROJECT|g" "$PROJECT/deploy/$LABEL.plist" > "$PLIST"
+if launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
+    launchctl kickstart -k "$DOMAIN/$LABEL"
+else
+    launchctl bootstrap "$DOMAIN" "$PLIST"
+fi
+echo "🟢 started"

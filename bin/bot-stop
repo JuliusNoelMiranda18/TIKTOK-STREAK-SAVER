@@ -1,0 +1,3 @@
+#!/bin/bash
+launchctl bootout "gui/$(id -u)/com.tiktokstreaksaver.bot" 2>/dev/null || true  # "not loaded" is fine
+echo "🔴 stopped (starts again at next login; run bot-start to start now)"
