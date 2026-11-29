@@ -5,7 +5,7 @@ from telegram import Update
 from telegram.error import TelegramError
 from telegram.ext import CommandHandler, ContextTypes, ConversationHandler, MessageHandler, filters
 
-from app import config, db
+from app import config, db, discovery
 
 # Empty when OWNER_ID is None; allow_empty=False (default) then lets nobody through.
 OWNER = filters.User(user_id=config.OWNER_ID)
@@ -167,7 +167,15 @@ async def edit_count(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     return ConversationHandler.END
 
 
+async def link(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if len(context.args) < 2:
+        await update.message.reply_text("Usage: /link <url> <tag>")
+        return
+    await update.message.reply_text(await discovery.add_link(context.args[0], context.args[-1]))
+
+
 friends_cmd = CommandHandler("friends", friends, filters=OWNER)
+link_cmd = CommandHandler("link", link, filters=OWNER)
 pause_cmd = CommandHandler("pause", pause, filters=OWNER)
 remove_cmd = CommandHandler("remove", remove, filters=OWNER)
 edit_conv = ConversationHandler(

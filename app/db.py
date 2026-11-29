@@ -121,3 +121,14 @@ def remove_friend(name):
         with closing(_connect()) as conn, conn:
             conn.execute("DELETE FROM friends WHERE id = ?", (friend["id"],))
     return friend
+
+
+def save_videos(videos):
+    with closing(_connect()) as conn, conn:
+        before = conn.total_changes
+        conn.executemany(
+            "INSERT OR IGNORE INTO videos (tiktok_id, url, tag, author, caption, views, source)"
+            " VALUES (:tiktok_id, :url, :tag, :author, :caption, :views, :source)",
+            [{"source": "auto", **v} for v in videos],
+        )
+        return conn.total_changes - before
