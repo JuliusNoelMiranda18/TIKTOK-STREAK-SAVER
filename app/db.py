@@ -216,6 +216,19 @@ def sent_count(friend_id, date):
         ).fetchone()[0]
 
 
+def get_day(friend_id, date):
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT * FROM days WHERE friend_id = ? AND date = ?", (friend_id, date)).fetchone()
+        return dict(row) if row else None
+
+
+def total_sent(friend_id):
+    with closing(_connect()) as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM deliveries WHERE friend_id = ? AND status = 'sent'", (friend_id,)
+        ).fetchone()[0]
+
+
 def get_setting(key):
     with closing(_connect()) as conn:
         row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()

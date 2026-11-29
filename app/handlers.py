@@ -203,8 +203,14 @@ async def runnow(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             "Delivered: " + ", ".join(f"{n} {c}" for n, c in res.items()) if res else "Nothing to deliver."
         )
         return
+    if job == ["reminder"]:
+        await update.message.reply_text(await jobs.reminder_now(context.bot, 1))
+        return
+    if job == ["rollover"]:  # closes today, so the midnight run skips it (rollover:<date> guard)
+        await update.message.reply_text(jobs.close_day(delivery._today()) or "Today is already closed.")
+        return
     if job != ["discovery"]:
-        await update.message.reply_text("Usage: /runnow discovery|prepare|delivery")
+        await update.message.reply_text("Usage: /runnow discovery|prepare|delivery|reminder|rollover")
         return
     tags = db.all_creators()
     if not tags:
@@ -213,6 +219,37 @@ async def runnow(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await _quiet(update.message.reply_text("Searching " + ", ".join("@" + t for t in tags) + " …"))
     n = await discovery.discover(tags)
     await update.message.reply_text(f"Done: {n} new videos.")
+
+
+async def today(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    rows = db.list_friends()
+    if not rows:
+        await update.message.reply_text("No friends yet. Use /addfriend.")
+        return
+    date = delivery._today()
+    lines = []
+    for f in rows:
+        day = db.get_day(f["id"], date)
+        if f["paused"]:
+            state = "⏸ paused"
+        elif not day:
+            state = "no videos today"
+        elif day["done"]:
+            state = "✅ done"
+        else:
+            state = f"{db.sent_count(f['id'], date)}/{f['daily_count']} sent"
+        lines.append(f"{f['name']} · {state}")
+    if db.get_setting(f"mute:{date}"):
+        lines.append("🔕 Reminders muted tonight")
+    await update.message.reply_text("\n".join(lines))
+
+
+async def stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    rows = db.list_friends()
+    if not rows:
+        await update.message.reply_text("No friends yet. Use /addfriend.")
+        return
+    await update.message.reply_text("\n".join(f"{f['name']} · 🔥{f['streak']} · {db.total_sent(f['id'])} sent" for f in rows))
 
 
 async def mute(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -324,6 +361,8 @@ friends_cmd = CommandHandler("friends", friends, filters=OWNER)
 runnow_cmd = CommandHandler("runnow", runnow, filters=OWNER)
 more_cmd = CommandHandler("more", more, filters=OWNER)
 mute_cmd = CommandHandler("mute", mute, filters=OWNER)
+today_cmd = CommandHandler("today", today, filters=OWNER)
+stats_cmd = CommandHandler("stats", stats, filters=OWNER)
 settime_cmd = CommandHandler("settime", settime, filters=OWNER)
 link_cmd = CommandHandler("link", link, filters=OWNER)
 pause_cmd = CommandHandler("pause", pause, filters=OWNER)

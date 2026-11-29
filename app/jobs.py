@@ -61,13 +61,21 @@ def reminder_text(level: int, names: list[str]) -> str | None:
     return REMINDER_PREFIX[level] + ", ".join(names) if names else None
 
 
+async def reminder_now(bot, level: int) -> str:
+    """Send the level's reminder to General unless muted or nobody is pending; returns a status line."""
+    today = delivery._today()
+    if db.get_setting(f"mute:{today}"):
+        return "🔕 Reminders are muted tonight."
+    text = reminder_text(level, [f["name"] for f in db.pending_friends(today)])
+    if not text:
+        return "Nobody left to remind 🎉"
+    await bot.send_message(config.GROUP_CHAT_ID, text)
+    return "Reminder sent."
+
+
 async def send_reminder(context) -> None:
     try:
-        if db.get_setting(f"mute:{delivery._today()}"):
-            return
-        text = reminder_text(context.job.data, [f["name"] for f in db.pending_friends(delivery._today())])
-        if text:
-            await context.bot.send_message(config.GROUP_CHAT_ID, text)
+        log.info("reminder %s: %s", context.job.data, await reminder_now(context.bot, context.job.data))
     except Exception:
         log.exception("reminder job failed")
 
