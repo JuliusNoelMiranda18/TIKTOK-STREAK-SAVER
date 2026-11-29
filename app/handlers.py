@@ -74,6 +74,111 @@ async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     return ConversationHandler.END
 
 
+EDIT_TAGS, EDIT_COUNT = range(3, 5)
+
+
+def _tags_str(tags):
+    return " ".join("#" + t for t in tags)
+
+
+async def friends(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    rows = db.list_friends()
+    if not rows:
+        await update.message.reply_text("No friends yet. Use /addfriend.")
+        return
+    await update.message.reply_text("\n".join(
+        f"{f['name']} · {_tags_str(f['tags'])} · {f['daily_count']}/day · {'paused' if f['paused'] else 'active'}"
+        for f in rows
+    ))
+
+
+async def pause(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    name = " ".join(context.args)
+    if not name:
+        await update.message.reply_text("Usage: /pause <name>")
+        return
+    friend = db.get_friend(name)
+    if not friend:
+        await update.message.reply_text(f"No friend named {name}.")
+        return
+    paused = not friend["paused"]
+    db.set_paused(name, paused)
+    await update.message.reply_text(f"{friend['name']} {'paused' if paused else 'resumed'}.")
+
+
+async def remove(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    name = " ".join(context.args)
+    if not name:
+        await update.message.reply_text("Usage: /remove <name>")
+        return
+    friend = db.get_friend(name)
+    if not friend:
+        await update.message.reply_text(f"No friend named {name}.")
+        return
+    db.remove_friend(name)
+    try:
+        await context.bot.close_forum_topic(chat_id=config.GROUP_CHAT_ID, message_thread_id=friend["topic_id"])
+    except TelegramError as e:
+        await update.message.reply_text(f"Removed {friend['name']}. (Couldn't close its topic: {e.message})")
+        return
+    await update.message.reply_text(f"Removed {friend['name']}.")
+
+
+async def edit(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    name = " ".join(context.args)
+    if not name:
+        await update.message.reply_text("Usage: /edit <name>")
+        return ConversationHandler.END
+    friend = db.get_friend(name)
+    if not friend:
+        await update.message.reply_text(f"No friend named {name}.")
+        return ConversationHandler.END
+    context.user_data["edit_name"] = friend["name"]
+    await update.message.reply_text(f"New hashtags? (send - to keep: {_tags_str(friend['tags'])})")
+    return EDIT_TAGS
+
+
+async def edit_tags(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    text = update.message.text.strip()
+    tags = None
+    if text != "-":
+        tags = [t for t in re.split(r"[,\s]+", text) if t.strip().lstrip("#")]
+        if not tags:
+            await update.message.reply_text("New hashtags? (send - to keep)")
+            return EDIT_TAGS
+    context.user_data["edit_tags"] = tags
+    current = db.get_friend(context.user_data["edit_name"])["daily_count"]
+    await update.message.reply_text(f"New videos per day? (1–5, send - to keep: {current})")
+    return EDIT_COUNT
+
+
+async def edit_count(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    text = update.message.text.strip()
+    count = None
+    if text != "-":
+        if not (text.isdigit() and 1 <= int(text) <= 5):
+            await update.message.reply_text("New videos per day? (1–5, send - to keep)")
+            return EDIT_COUNT
+        count = int(text)
+    name = context.user_data["edit_name"]
+    db.update_friend(name, tags=context.user_data["edit_tags"], daily_count=count)
+    f = db.get_friend(name)
+    await update.message.reply_text(f"Updated {f['name']} · {_tags_str(f['tags'])} · {f['daily_count']}/day")
+    return ConversationHandler.END
+
+
+friends_cmd = CommandHandler("friends", friends, filters=OWNER)
+pause_cmd = CommandHandler("pause", pause, filters=OWNER)
+remove_cmd = CommandHandler("remove", remove, filters=OWNER)
+edit_conv = ConversationHandler(
+    entry_points=[CommandHandler("edit", edit, filters=OWNER)],
+    states={
+        EDIT_TAGS: [MessageHandler(TEXT, edit_tags)],
+        EDIT_COUNT: [MessageHandler(TEXT, edit_count)],
+    },
+    fallbacks=[CommandHandler("cancel", cancel, filters=OWNER)],
+)
+
 addfriend_conv = ConversationHandler(
     entry_points=[CommandHandler("addfriend", addfriend, filters=OWNER)],
     states={
