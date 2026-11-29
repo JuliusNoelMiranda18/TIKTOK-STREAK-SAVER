@@ -132,3 +132,17 @@ def save_videos(videos):
             [{"source": "auto", **v} for v in videos],
         )
         return conn.total_changes - before
+
+
+def unused_videos(friend_id, tags):
+    # "Used" = any deliveries row for this friend, whatever its status.
+    if not tags:
+        return []
+    marks = ",".join("?" * len(tags))
+    sql = (
+        f"SELECT * FROM videos WHERE tag IN ({marks})"
+        " AND id NOT IN (SELECT video_id FROM deliveries WHERE friend_id = ?)"
+        " ORDER BY CAST(tiktok_id AS INTEGER) DESC"
+    )
+    with closing(_connect()) as conn:
+        return [dict(r) for r in conn.execute(sql, (*tags, friend_id))]
