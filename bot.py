@@ -23,6 +23,8 @@ def main() -> None:
     app.add_handler(handlers.friends_cmd)
     app.add_handler(handlers.pause_cmd)
     app.add_handler(handlers.remove_cmd)
+    app.add_handler(handlers.link_cmd)
+    app.add_handler(handlers.runnow_cmd)
     app.add_handler(CommandHandler("id", id_cmd))
     app.add_handler(CommandHandler("start", start))
     app.run_polling()

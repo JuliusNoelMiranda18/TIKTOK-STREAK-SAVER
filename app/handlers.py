@@ -174,7 +174,21 @@ async def link(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(await discovery.add_link(context.args[0], context.args[-1]))
 
 
+async def runnow(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if context.args[:1] != ["discovery"]:
+        await update.message.reply_text("Usage: /runnow discovery")
+        return
+    tags = sorted({t for f in db.list_friends() for t in f["tags"] if t})
+    if not tags:
+        await update.message.reply_text("No hashtags yet. Use /addfriend.")
+        return
+    await update.message.reply_text("Searching " + ", ".join("#" + t for t in tags) + " …")
+    n = await discovery.discover(tags)
+    await update.message.reply_text(f"Done: {n} new videos.")
+
+
 friends_cmd = CommandHandler("friends", friends, filters=OWNER)
+runnow_cmd = CommandHandler("runnow", runnow, filters=OWNER)
 link_cmd = CommandHandler("link", link, filters=OWNER)
 pause_cmd = CommandHandler("pause", pause, filters=OWNER)
 remove_cmd = CommandHandler("remove", remove, filters=OWNER)
