@@ -16,6 +16,7 @@ TEXT = filters.TEXT & ~filters.COMMAND & OWNER
 log = logging.getLogger("handlers")
 
 NAME, TAGS, COUNT = range(3)
+STREAK = 5  # 3, 4 are the edit states
 
 
 async def _quiet(coro):
@@ -59,15 +60,25 @@ async def got_count(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     if not (text.isdigit() and 1 <= int(text) <= 5):
         await update.message.reply_text("Videos per day? (1–5)")
         return COUNT
-    count = int(text)
-    name, tags = context.user_data["name"], context.user_data["tags"]
+    context.user_data["count"] = int(text)
+    await update.message.reply_text(f"Current streak with {context.user_data['name']}? (days, 0 if new)")
+    return STREAK
+
+
+async def got_streak(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    text = update.message.text.strip()
+    name, tags, count = context.user_data["name"], context.user_data["tags"], context.user_data["count"]
+    if not (text.isdecimal() and int(text) <= 9999):
+        await update.message.reply_text(f"Current streak with {name}? (days, 0 if new)")
+        return STREAK
+    streak = int(text)
     try:
         topic = await context.bot.create_forum_topic(chat_id=config.GROUP_CHAT_ID, name=name)
     except TelegramError as e:
         await update.message.reply_text(f"Couldn't create topic: {e.message}")
         return ConversationHandler.END
     try:
-        db.add_friend(name, tags, count, topic.message_thread_id)
+        db.add_friend(name, tags, count, topic.message_thread_id, streak)
     except sqlite3.IntegrityError:
         await update.message.reply_text(f"{name} already exists.")
         return ConversationHandler.END
@@ -77,7 +88,7 @@ async def got_count(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         text=f"Videos for {name} will appear here.",
     )
     saved = db.get_friend(name)["tags"]
-    await update.message.reply_text(f"Added {name} · {_tags_str(saved)} · {count}/day")
+    await update.message.reply_text(f"Added {name} · {_tags_str(saved)} · {count}/day · 🔥{streak}")
     return ConversationHandler.END
 
 
@@ -412,6 +423,7 @@ addfriend_conv = ConversationHandler(
         NAME: [MessageHandler(TEXT, got_name)],
         TAGS: [MessageHandler(TEXT, got_tags)],
         COUNT: [MessageHandler(TEXT, got_count)],
+        STREAK: [MessageHandler(TEXT, got_streak)],
     },
     fallbacks=[CommandHandler("cancel", cancel, filters=OWNER)],
 )

@@ -75,11 +75,11 @@ def _friend(row):
     return d
 
 
-def add_friend(name, tags, daily_count, topic_id):
+def add_friend(name, tags, daily_count, topic_id, streak=0):
     with closing(_connect()) as conn, conn:
         cur = conn.execute(
-            "INSERT INTO friends (name, tags, daily_count, topic_id) VALUES (?, ?, ?, ?)",
-            (name, _tags_csv(tags), daily_count, topic_id),
+            "INSERT INTO friends (name, tags, daily_count, topic_id, streak) VALUES (?, ?, ?, ?, ?)",
+            (name, _tags_csv(tags), daily_count, topic_id, streak),
         )
         return cur.lastrowid
 
