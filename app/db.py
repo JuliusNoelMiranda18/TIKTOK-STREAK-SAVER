@@ -265,3 +265,21 @@ def pending_friends(date):
     )
     with closing(_connect()) as conn:
         return [_friend(r) for r in conn.execute(sql, (date,))]
+
+
+def rollover(date):
+    # Guard insert + streak updates share one transaction, so a date is closed at most once.
+    with closing(_connect()) as conn, conn:
+        if not conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, '1')", (f"rollover:{date}",)).rowcount:
+            return []
+        rows = conn.execute(
+            "SELECT f.id, f.name, f.streak, d.done FROM friends f JOIN days d ON d.friend_id = f.id"
+            " WHERE d.date = ? AND f.paused = 0 ORDER BY f.id",
+            (date,),
+        ).fetchall()
+        out = []
+        for r in rows:
+            streak = r["streak"] + 1 if r["done"] else 0
+            conn.execute("UPDATE friends SET streak = ? WHERE id = ?", (streak, r["id"]))
+            out.append({"name": r["name"], "streak": streak, "done": bool(r["done"])})
+        return out

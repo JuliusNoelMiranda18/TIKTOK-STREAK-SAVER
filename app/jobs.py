@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 
 from app import config, db, delivery, discovery
 
@@ -72,6 +72,26 @@ async def send_reminder(context) -> None:
         log.exception("reminder job failed")
 
 
+def close_day(date: str) -> str | None:
+    """Roll over `date`; the General message text, or None if nothing changed."""
+    res = db.rollover(date)
+    if not res:
+        return None
+    return "🌙 Day closed: " + " · ".join(f"{f['name']} {'🔥' if f['done'] else ''}{f['streak']}" for f in res)
+
+
+async def run_rollover(context) -> None:
+    try:
+        # Runs at 00:00, so it closes the day that just ended.
+        yesterday = (date.fromisoformat(delivery._today()) - timedelta(days=1)).isoformat()
+        text = close_day(yesterday)
+        log.info("rollover %s: %s", yesterday, text)
+        if text:
+            await context.bot.send_message(config.GROUP_CHAT_ID, text)
+    except Exception:
+        log.exception("rollover job failed")
+
+
 def register(app) -> None:
     disc, prep, t = schedule()
     for cb, name, when, data in (
@@ -79,6 +99,7 @@ def register(app) -> None:
         (run_prepare, "prepare", prep, None),
         (run_delivery, "delivery", t, None),
         *((send_reminder, f"reminder{i}", rt, i) for i, rt in enumerate(config.REMINDER_TIMES, 1)),
+        (run_rollover, "rollover", config.ROLLOVER_TIME, None),
     ):
         for job in app.job_queue.get_jobs_by_name(name):
             job.schedule_removal()
