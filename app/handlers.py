@@ -6,7 +6,7 @@ from telegram import InlineKeyboardMarkup, Update
 from telegram.error import TelegramError
 from telegram.ext import CallbackQueryHandler, CommandHandler, ContextTypes, ConversationHandler, MessageHandler, filters
 
-from app import config, db, delivery, discovery
+from app import config, db, delivery, discovery, jobs
 
 # Empty when OWNER_ID is None; allow_empty=False (default) then lets nobody through.
 OWNER = filters.User(user_id=config.OWNER_ID)
@@ -215,6 +215,30 @@ async def runnow(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(f"Done: {n} new videos.")
 
 
+async def mute(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    key = f"mute:{delivery._today()}"
+    muted = not db.get_setting(key)
+    db.set_setting(key, "1" if muted else "")  # "" reads as not muted
+    await update.message.reply_text("🔕 Reminders muted for tonight." if muted else "🔔 Reminders back on for tonight.")
+
+
+def _schedule_str():
+    return " · ".join(f"{n} {t:%H:%M}" for n, t in zip(("discovery", "prepare"), jobs.schedule()[:2]))
+
+
+async def settime(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not context.args:
+        await update.message.reply_text(f"Delivery {jobs.delivery_time():%H:%M} · {_schedule_str()}")
+        return
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", context.args[0])
+    if not m or int(m[1]) > 23 or int(m[2]) > 59:
+        await update.message.reply_text("Usage: /settime HH:MM (24-hour, e.g. 19:00)")
+        return
+    db.set_setting("delivery_time", f"{int(m[1]):02d}:{m[2]}")
+    jobs.register(context.application)
+    await update.message.reply_text(f"🕖 Delivery set to {jobs.delivery_time():%H:%M} · {_schedule_str()}")
+
+
 async def more(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     args = context.args
     n = 1
@@ -299,6 +323,8 @@ done_cb_handler = CallbackQueryHandler(done_cb, pattern=r"^done:\d+$")
 friends_cmd = CommandHandler("friends", friends, filters=OWNER)
 runnow_cmd = CommandHandler("runnow", runnow, filters=OWNER)
 more_cmd = CommandHandler("more", more, filters=OWNER)
+mute_cmd = CommandHandler("mute", mute, filters=OWNER)
+settime_cmd = CommandHandler("settime", settime, filters=OWNER)
 link_cmd = CommandHandler("link", link, filters=OWNER)
 pause_cmd = CommandHandler("pause", pause, filters=OWNER)
 remove_cmd = CommandHandler("remove", remove, filters=OWNER)

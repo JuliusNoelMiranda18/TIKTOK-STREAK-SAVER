@@ -49,6 +49,8 @@ def main() -> None:
     app.add_handler(handlers.link_cmd)
     app.add_handler(handlers.runnow_cmd)
     app.add_handler(handlers.more_cmd)
+    app.add_handler(handlers.mute_cmd)
+    app.add_handler(handlers.settime_cmd)
     app.add_handler(handlers.skip_cb_handler)
     app.add_handler(handlers.done_cb_handler)
     app.add_handler(handlers.sent_cb_handler)

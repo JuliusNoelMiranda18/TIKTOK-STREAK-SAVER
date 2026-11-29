@@ -10,13 +10,23 @@ def delivery_time() -> time:
     saved = db.get_setting("delivery_time")
     if not saved:
         return config.DELIVERY_TIME
-    h, m = map(int, saved.split(":"))
-    return time(h, m, tzinfo=config.TZ)
+    try:
+        h, m = map(int, saved.split(":"))
+        return time(h, m, tzinfo=config.TZ)
+    except ValueError:
+        log.warning("bad delivery_time setting %r, using default", saved)
+        return config.DELIVERY_TIME
 
 
 def _before(t: time, minutes: int) -> time:
     # Via a datetime so 00:30 - 60 min wraps to 23:30.
     return (datetime.combine(datetime(2000, 1, 2), t) - timedelta(minutes=minutes)).timetz()
+
+
+def schedule() -> tuple[time, time, time]:
+    """(discovery, prepare, delivery) times."""
+    t = delivery_time()
+    return _before(t, 60), _before(t, 50), t
 
 
 async def run_discovery(context) -> None:
@@ -53,6 +63,8 @@ def reminder_text(level: int, names: list[str]) -> str | None:
 
 async def send_reminder(context) -> None:
     try:
+        if db.get_setting(f"mute:{delivery._today()}"):
+            return
         text = reminder_text(context.job.data, [f["name"] for f in db.pending_friends(delivery._today())])
         if text:
             await context.bot.send_message(config.GROUP_CHAT_ID, text)
@@ -61,10 +73,10 @@ async def send_reminder(context) -> None:
 
 
 def register(app) -> None:
-    t = delivery_time()
+    disc, prep, t = schedule()
     for cb, name, when, data in (
-        (run_discovery, "discovery", _before(t, 60), None),
-        (run_prepare, "prepare", _before(t, 50), None),
+        (run_discovery, "discovery", disc, None),
+        (run_prepare, "prepare", prep, None),
         (run_delivery, "delivery", t, None),
         *((send_reminder, f"reminder{i}", rt, i) for i, rt in enumerate(config.REMINDER_TIMES, 1)),
     ):
