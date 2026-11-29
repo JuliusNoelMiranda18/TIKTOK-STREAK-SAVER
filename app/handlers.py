@@ -206,7 +206,7 @@ async def runnow(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if job != ["discovery"]:
         await update.message.reply_text("Usage: /runnow discovery|prepare|delivery")
         return
-    tags = sorted({t for f in db.list_friends() for t in f["tags"] if t})
+    tags = db.all_creators()
     if not tags:
         await update.message.reply_text("No creators yet. Use /addfriend.")
         return
@@ -246,21 +246,17 @@ async def skip_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if update.effective_user.id != config.OWNER_ID:
         await query.answer()
         return
+    await _quiet(query.answer())  # answer first: Telegram drops answers after ~15 s, uploads take longer
     delivery_id = int(query.data.split(":")[1])
     d = db.get_delivery(delivery_id)
     friend = d and db.get_friend_by_id(d["friend_id"])
-    preparing = bool(friend and d["status"] == "delivered" and not db.ready_videos(friend["id"]))
-    if preparing:  # answer now: a callback can't wait for prepare/discovery
-        await _quiet(query.answer("Preparing more videos…"))
     status = await delivery.skip(context.bot, delivery_id)
-    if not preparing:
-        await query.answer(None if status == "ok" else status)
-    elif status != "ok":  # callback already answered, so tell the owner in the topic
+    if status == "ok":  # top up the preload without making the tap wait
+        context.application.create_task(delivery.prepare_friend(friend))
+    elif status != "Already skipped":  # "Already skipped" stays silent
         await _quiet(context.bot.send_message(
             chat_id=config.GROUP_CHAT_ID, message_thread_id=friend["topic_id"], text=status
         ))
-    if status == "ok":  # top up the preload without making the tap wait
-        context.application.create_task(delivery.prepare_friend(friend))
 
 
 async def done_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -269,14 +265,13 @@ async def done_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await query.answer()
         return
     name = delivery.mark_done(int(query.data.split(":")[1]))
+    await _quiet(query.answer("Already done" if name is None else "Marked done"))
     if name is None:
-        await query.answer("Already done")
         return
     try:
         await query.edit_message_text(f"{name} · ✅ Sent", reply_markup=None)
     except TelegramError:
         log.exception("couldn't edit summary message")
-    await query.answer("Marked done")
 
 
 async def sent_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -284,8 +279,8 @@ async def sent_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if update.effective_user.id != config.OWNER_ID:
         await query.answer()
         return
+    await _quiet(query.answer())  # before mark_sent: it edits the summary (a Telegram call)
     if not await delivery.mark_sent(context.bot, int(query.data.split(":")[1])):
-        await query.answer("Already marked")
         return
     msg = query.message
     markup = InlineKeyboardMarkup([[msg.reply_markup.inline_keyboard[0][0]]])  # keep only Open in TikTok
@@ -296,7 +291,6 @@ async def sent_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             await query.edit_message_text(f"{msg.text} · ✅ Sent", reply_markup=markup)
     except TelegramError:
         log.exception("couldn't edit sent card")
-    await query.answer("Marked sent")
 
 
 sent_cb_handler = CallbackQueryHandler(sent_cb, pattern=r"^sent:\d+$")

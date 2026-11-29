@@ -3,7 +3,7 @@ import logging
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 
-from app import config, db, handlers
+from app import config, db, handlers, jobs
 
 log = logging.getLogger("bot")
 
@@ -55,6 +55,7 @@ def main() -> None:
     app.add_handler(CommandHandler("id", id_cmd))
     app.add_handler(CommandHandler("start", start))
     app.add_error_handler(on_error)
+    jobs.register(app)
     app.run_polling()
 
 

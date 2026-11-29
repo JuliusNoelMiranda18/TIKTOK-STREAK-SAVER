@@ -1,0 +1,56 @@
+import logging
+from datetime import datetime, time, timedelta
+
+from app import config, db, delivery, discovery
+
+log = logging.getLogger("jobs")
+
+
+def delivery_time() -> time:
+    saved = db.get_setting("delivery_time")
+    if not saved:
+        return config.DELIVERY_TIME
+    h, m = map(int, saved.split(":"))
+    return time(h, m, tzinfo=config.TZ)
+
+
+def _before(t: time, minutes: int) -> time:
+    # Via a datetime so 00:30 - 60 min wraps to 23:30.
+    return (datetime.combine(datetime(2000, 1, 2), t) - timedelta(minutes=minutes)).timetz()
+
+
+async def run_discovery(context) -> None:
+    try:
+        log.info("discovery: %s new videos", await discovery.discover(db.all_creators(include_paused=False)))
+    except Exception:
+        log.exception("discovery job failed")
+
+
+async def run_prepare(context) -> None:
+    try:
+        log.info("prepare: %s", await delivery.prepare_all())
+    except Exception:
+        log.exception("prepare job failed")
+
+
+async def run_delivery(context) -> None:
+    try:
+        res = await delivery.deliver_all(context.bot)
+        log.info("delivery: %s", res)
+        failed = [f"{n} {r}" for n, r in res.items() if isinstance(r, str)]
+        if failed:
+            await context.bot.send_message(config.GROUP_CHAT_ID, "⚠️ Delivery problems: " + "; ".join(failed))
+    except Exception:
+        log.exception("delivery job failed")
+
+
+def register(app) -> None:
+    t = delivery_time()
+    for cb, name, when in (
+        (run_discovery, "discovery", _before(t, 60)),
+        (run_prepare, "prepare", _before(t, 50)),
+        (run_delivery, "delivery", t),
+    ):
+        for job in app.job_queue.get_jobs_by_name(name):
+            job.schedule_removal()
+        app.job_queue.run_daily(cb, time=when, name=name)

@@ -133,18 +133,21 @@ async def skip(bot, delivery_id) -> str:
     friend = db.get_friend_by_id(d["friend_id"])
     ready = db.ready_videos(friend["id"])
     if not ready:
+        await _notice(bot, friend, "Preparing more videos…")
         ready = await _refill(friend)
         if not ready:
             return "No more videos right now"
-        try:  # owner saw "Preparing more videos…"; a slow Telegram must not stop the replacement
-            await bot.send_message(
-                chat_id=config.GROUP_CHAT_ID, message_thread_id=friend["topic_id"],
-                text=f"✅ Done preparing: {len(ready)} videos ready",
-            )
-        except TelegramError:
-            log.exception("done-preparing notice failed for %s", friend["name"])
+        await _notice(bot, friend, f"✅ Done preparing: {len(ready)} videos ready")
     await post_video(bot, friend, ready[0])
     return "ok"
+
+
+async def _notice(bot, friend, text):
+    """Status message in the friend's topic; a slow Telegram must not stop the skip."""
+    try:
+        await bot.send_message(chat_id=config.GROUP_CHAT_ID, message_thread_id=friend["topic_id"], text=text)
+    except TelegramError:
+        log.exception("notice failed for %s: %s", friend["name"], text)
 
 
 async def _refill(friend) -> list:

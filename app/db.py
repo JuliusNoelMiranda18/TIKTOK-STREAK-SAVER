@@ -90,6 +90,10 @@ def list_friends(include_paused=True):
         return [_friend(r) for r in conn.execute(sql)]
 
 
+def all_creators(include_paused=True):
+    return sorted({t for f in list_friends(include_paused) for t in f["tags"] if t})
+
+
 def get_friend(name):
     with closing(_connect()) as conn:
         return _friend(conn.execute("SELECT * FROM friends WHERE name = ?", (name,)).fetchone())

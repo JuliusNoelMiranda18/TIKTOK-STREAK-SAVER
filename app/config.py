@@ -16,8 +16,6 @@ OWNER_ID = int(os.getenv("OWNER_ID") or 0) or None
 GROUP_CHAT_ID = int(os.getenv("GROUP_CHAT_ID") or 0) or None
 
 TZ = ZoneInfo("Asia/Manila")
-DISCOVERY_TIME = time(18, 0, tzinfo=TZ)
-PREPARE_TIME = time(18, 10, tzinfo=TZ)
 DELIVERY_TIME = time(19, 0, tzinfo=TZ)
 REMINDER_TIMES = [time(21, 0, tzinfo=TZ), time(22, 30, tzinfo=TZ), time(23, 30, tzinfo=TZ)]
 ROLLOVER_TIME = time(0, 0, tzinfo=TZ)
