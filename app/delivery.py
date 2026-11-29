@@ -129,5 +129,14 @@ async def skip(bot, delivery_id) -> str:
     return "ok"
 
 
+def mark_done(friend_id) -> str | None:
+    """Mark today done. Returns the friend's name, or None if already done (or friend gone)."""
+    friend, today = db.get_friend_by_id(friend_id), _today()
+    if not friend or db.is_done(friend_id, today):
+        return None
+    db.mark_done(friend_id, today)
+    return friend["name"]
+
+
 async def deliver_all(bot) -> dict[str, int]:
     return {f["name"]: await deliver_friend(bot, f) for f in db.list_friends(include_paused=False)}

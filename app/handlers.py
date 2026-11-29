@@ -1,3 +1,4 @@
+import logging
 import re
 import sqlite3
 
@@ -10,6 +11,8 @@ from app import config, db, delivery, discovery
 # Empty when OWNER_ID is None; allow_empty=False (default) then lets nobody through.
 OWNER = filters.User(user_id=config.OWNER_ID)
 TEXT = filters.TEXT & ~filters.COMMAND & OWNER
+
+log = logging.getLogger("handlers")
 
 NAME, TAGS, COUNT = range(3)
 
@@ -200,7 +203,24 @@ async def skip_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         context.application.create_task(delivery.prepare_friend(friend))
 
 
+async def done_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    if update.effective_user.id != config.OWNER_ID:
+        await query.answer()
+        return
+    name = delivery.mark_done(int(query.data.split(":")[1]))
+    if name is None:
+        await query.answer("Already done")
+        return
+    try:
+        await query.edit_message_text(f"{name} · ✅ Sent", reply_markup=None)
+    except TelegramError:
+        log.exception("couldn't edit summary message")
+    await query.answer("Marked done")
+
+
 skip_cb_handler = CallbackQueryHandler(skip_cb, pattern=r"^skip:\d+$")
+done_cb_handler = CallbackQueryHandler(done_cb, pattern=r"^done:\d+$")
 friends_cmd = CommandHandler("friends", friends, filters=OWNER)
 runnow_cmd = CommandHandler("runnow", runnow, filters=OWNER)
 link_cmd = CommandHandler("link", link, filters=OWNER)

@@ -26,6 +26,7 @@ def main() -> None:
     app.add_handler(handlers.link_cmd)
     app.add_handler(handlers.runnow_cmd)
     app.add_handler(handlers.skip_cb_handler)
+    app.add_handler(handlers.done_cb_handler)
     app.add_handler(CommandHandler("id", id_cmd))
     app.add_handler(CommandHandler("start", start))
     app.run_polling()

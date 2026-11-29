@@ -202,6 +202,23 @@ def ensure_day(friend_id, date):
         conn.execute("INSERT OR IGNORE INTO days (friend_id, date) VALUES (?, ?)", (friend_id, date))
 
 
+def is_done(friend_id, date):
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT done FROM days WHERE friend_id = ? AND date = ?", (friend_id, date)).fetchone()
+        return bool(row and row["done"])
+
+
+def mark_done(friend_id, date):
+    # Done marks the friend's delivered videos as sent.
+    with closing(_connect()) as conn, conn:
+        conn.execute(
+            "INSERT INTO days (friend_id, date, done) VALUES (?, ?, 1)"
+            " ON CONFLICT(friend_id, date) DO UPDATE SET done = 1",
+            (friend_id, date),
+        )
+        conn.execute("UPDATE deliveries SET status = 'sent' WHERE friend_id = ? AND status = 'delivered'", (friend_id,))
+
+
 def ready_count(video_id):
     # Friends still waiting on this video; tmp file is shared between them.
     with closing(_connect()) as conn:
