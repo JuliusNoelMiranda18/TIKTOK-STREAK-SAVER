@@ -28,7 +28,7 @@ You watch a video, tap **▶️ Open in TikTok**, share it to your friend, then 
 
 ---
 
-## Setup (about 15 minutes)
+## Setup
 
 ### 1. Create your bot in Telegram
 1. Open **@BotFather** in Telegram and send `/newbot`.
